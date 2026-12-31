@@ -1,0 +1,161 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - uses: actions/cache@v4
+        with: { path: key.jks, key: racer-key-v1 }
+      - name: Create Android project
+        run: |
+          mkdir -p app/src/main/java/com/yared/racer app/src/main/res/drawable app/src/main/assets
+          [ -f key.jks ] || keytool -genkeypair -keystore key.jks -storepass android -keypass android -alias k -keyalg RSA -keysize 2048 -validity 10000 -dname CN=Yared
+          cat > settings.gradle <<'X'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          X
+          cat > app/build.gradle <<'X'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+            namespace 'com.yared.racer'
+            compileSdk 34
+            signingConfigs { debug { storeFile file('../key.jks'); storePassword 'android'; keyAlias 'k'; keyPassword 'android' } }
+            defaultConfig { applicationId 'com.yared.racer'; minSdk 21; targetSdk 33; versionCode 1; versionName '1.0' }
+          }
+          X
+          cat > app/src/main/res/drawable/icon.xml <<'X'
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+            <item><shape android:shape="oval"><solid android:color="#D50000"/><size android:width="96dp" android:height="96dp"/></shape></item>
+            <item android:top="38dp" android:bottom="34dp" android:left="16dp" android:right="16dp"><shape><solid android:color="#FFFFFF"/><corners android:radius="8dp"/></shape></item>
+          </layer-list>
+          X
+          cat > app/src/main/AndroidManifest.xml <<'X'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application android:label="የኔ እሽቅድምድም" android:icon="@drawable/icon">
+              <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="portrait"
+                  android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          X
+          cat > app/src/main/java/com/yared/racer/MainActivity.java <<'X'
+          package com.yared.racer;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.view.WindowManager;
+          import android.webkit.WebView;
+          public class MainActivity extends Activity {
+            private WebView web;
+            @Override protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              web = new WebView(this);
+              web.getSettings().setJavaScriptEnabled(true);
+              web.getSettings().setDomStorageEnabled(true);
+              web.getSettings().setMediaPlaybackRequiresUserGesture(false);
+              web.loadUrl("file:///android_asset/index.html");
+              setContentView(web);
+            }
+            @Override protected void onPause() { super.onPause(); web.onPause(); web.pauseTimers(); }
+            @Override protected void onResume() { super.onResume(); web.resumeTimers(); web.onResume(); }
+          }
+          X
+          cat > app/src/main/assets/index.html <<'X'
+          <!doctype html><html lang="am"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+          <style>html,body{margin:0;height:100%;overflow:hidden;background:#000}canvas{display:block;width:100%;height:100%;touch-action:none}</style></head><body><canvas id="c"></canvas><script>
+          var c=document.getElementById('c'),g=c.getContext('2d'),W,H,F,HZ,N=1600,RW=3,CH=2.4,PD=3,state='menu',pos,x,sp,nitro,cars,time,count,best=0,keys={},ac,eng,vol,last=0,shake=0,rank=1,endAt=0;
+          try{best=+localStorage.getItem('best')||0}catch(e){}
+          function size(){W=c.width=c.clientWidth;H=c.height=c.clientHeight;F=Math.min(W,H*.6)*.8;HZ=H*.4}addEventListener('resize',size);size();
+          var curve=[],hill=[];
+          for(var i=0;i<N+200;i++){var s=Math.floor(i/130)%8;curve[i]=[0,.8,0,-1.2,.3,1.5,-.6,0][s]*Math.sin(Math.PI*(i%130)/130);hill[i]=Math.sin(i/55)*1.6+Math.sin(i/23)*.5}
+          function reset(){pos=0;x=0;sp=0;nitro=1;time=0;count=3.5;cars=[];var col=['#f2c200','#1565c0','#2e7d32','#eceff1','#6a1b9a'];
+           for(var i=0;i<5;i++)cars.push({z:6+i*5,x:(i%3-1)*1.7,v:33+i*1.8,col:col[i],rival:true});
+           for(i=0;i<26;i++)cars.push({z:80+i*58,x:(i*7%3-1)*1.9,v:13+i%4*2,col:col[(i*3)%5]})}
+          reset();
+          function poly(col,a){g.fillStyle=col;g.beginPath();g.moveTo(a[0],a[1]);for(var i=2;i<a.length;i+=2)g.lineTo(a[i],a[i+1]);g.fill()}
+          function car(cx,by,w,col,brake,boost,lean){
+           var h=w*.6,gr;g.save();g.translate(cx,by);g.rotate(lean);
+           g.fillStyle='rgba(0,0,0,.4)';g.fillRect(-w*.55,-h*.06,w*1.1,h*.16);
+           g.fillStyle='#0b0b0d';g.fillRect(-w*.5,-h*.28,w*.2,h*.3);g.fillRect(w*.3,-h*.28,w*.2,h*.3);
+           gr=g.createLinearGradient(0,-h*.66,0,-h*.1);gr.addColorStop(0,'#fff');gr.addColorStop(.18,col);gr.addColorStop(.75,col);gr.addColorStop(1,'#111');
+           poly(gr,[-w*.5,-h*.14,-w*.48,-h*.52,-w*.34,-h*.66,w*.34,-h*.66,w*.48,-h*.52,w*.5,-h*.14]);
+           poly(col,[-w*.33,-h*.62,-w*.22,-h*.98,w*.22,-h*.98,w*.33,-h*.62]);
+           poly('#16222e',[-w*.28,-h*.66,-w*.19,-h*.91,w*.19,-h*.91,w*.28,-h*.66]);poly('rgba(255,255,255,.3)',[-w*.2,-h*.66,-w*.12,-h*.91,-w*.02,-h*.91,-w*.1,-h*.66]);
+           g.fillStyle='#101014';g.fillRect(-w*.46,-h*.72,w*.92,h*.07);
+           g.fillStyle=brake?'#ff2a2a':'#a30f0f';g.fillRect(-w*.43,-h*.47,w*.25,h*.1);g.fillRect(w*.18,-h*.47,w*.25,h*.1);
+           g.fillStyle='#f5f5f5';g.fillRect(-w*.1,-h*.36,w*.2,h*.11);g.fillStyle='#1a1a1e';g.fillRect(-w*.42,-h*.2,w*.84,h*.09);
+           for(var d=-1;d<2;d+=2){g.fillStyle='#999';g.beginPath();g.arc(d*w*.24,-h*.15,w*.035,0,7);g.fill();if(boost)poly('#4fc3f7',[d*w*.21,-h*.13,d*w*.27,-h*.13,d*w*.24,h*(.12+Math.random()*.2)])}
+           g.restore()}
+          function draw(){
+           var base=Math.floor(pos),fr=pos-base,pts=[],ox=0,dx=-curve[base]*fr*.0035,camY=hill[base]+(hill[base+1]-hill[base])*fr,n,d,day=Math.min(1,pos/N);
+           var sky=g.createLinearGradient(0,0,0,HZ+40);sky.addColorStop(0,day>.55?'#2b2a5e':'#3f86d6');sky.addColorStop(1,day>.55?'#ff9a56':'#cfe8fa');g.fillStyle=sky;g.fillRect(0,0,W,H);
+           var shift=(pos*curve[base]*.5)%60;for(var i=-2;i<16;i++){var bw=W/12,bh=H*(.05+(((i%7)+7)*37%11)/110);g.fillStyle='rgba(45,60,90,.55)';g.fillRect(i*bw-shift,HZ-bh,bw*.8,bh+H*.1)}
+           g.fillStyle='#6f7468';g.fillRect(0,HZ+H*.04,W,H);
+           for(n=0;n<=130;n++){d=Math.max(.6,n-fr+.6);pts[n]={d:d,x:W/2+(ox-x)*F/d,y:HZ+(CH-(hill[base+n]-camY))*F/d,w:RW*F/d,k:F/d};ox+=dx;dx+=curve[base+n]*.0035}
+           var by={};cars.forEach(function(o){var r=o.z-pos;if(r>-1&&r<128){var m=Math.floor(r+fr);(by[m]=by[m]||[]).push(o)}});
+           for(n=129;n>=0;n--){
+            var a=pts[n],b=pts[n+1],id=base+n,alt=Math.floor(id/3)%2;
+            if(a.y>b.y)poly(alt?'#8d8a83':'#98958d',[0,b.y,W,b.y,W,a.y+1,0,a.y+1]);
+            poly(alt?'#d32f2f':'#f5f5f5',[b.x-b.w*1.12,b.y,b.x+b.w*1.12,b.y,a.x+a.w*1.12,a.y+1,a.x-a.w*1.12,a.y+1]);
+            poly(alt?'#3d4046':'#42454b',[b.x-b.w,b.y,b.x+b.w,b.y,a.x+a.w,a.y+1,a.x-a.w,a.y+1]);
+            if(alt)for(var l=-.33;l<.4;l+=.66)poly('#eee',[b.x+b.w*l-b.w*.012,b.y,b.x+b.w*l+b.w*.012,b.y,a.x+a.w*l+a.w*.012,a.y,a.x+a.w*l-a.w*.012,a.y]);
+            if(id===N-1||id===2)for(i=0;i<10;i++)poly(i%2?'#111':'#fff',[b.x-b.w+i*b.w/5,b.y,b.x-b.w+(i+1)*b.w/5,b.y,a.x-a.w+(i+1)*a.w/5,a.y,a.x-a.w+i*a.w/5,a.y]);
+            if(id%5===0&&n<126)for(var side=-1;side<2;side+=2){
+             var z=pts[n+4],k=(id*7+(side>0?13:0))%29,h=5+k%9,col=['#b7654a','#d9c7a0','#5f87a6','#8e5a86','#7a9c78','#c9ccd1'][k%6];
+             var x1=a.x+side*(RW+2.4)*a.k,x2=z.x+side*(RW+2.4)*z.k,t1=a.y-h*a.k,t2=z.y-h*z.k,out=x1+side*5*a.k;
+             poly(col,[x1,a.y,x2,z.y,x2,t2,x1,t1]);poly('rgba(0,0,0,.25)',[x1,a.y,x2,z.y,x2,t2,x1,t1]);
+             g.fillStyle=col;g.fillRect(Math.min(x1,out),t1,Math.abs(out-x1),a.y-t1);
+             if(n<50)for(var r=.12;r<.85;r+=.16){poly(day>.55?'#ffe28a':'#26384d',[x1+(x2-x1)*.15,(a.y+(t1-a.y)*(r+.09))*.85+(z.y+(t2-z.y)*(r+.09))*.15,x1+(x2-x1)*.85,(a.y+(t1-a.y)*(r+.09))*.15+(z.y+(t2-z.y)*(r+.09))*.85,x1+(x2-x1)*.85,(a.y+(t1-a.y)*r)*.15+(z.y+(t2-z.y)*r)*.85,x1+(x2-x1)*.15,(a.y+(t1-a.y)*r)*.85+(z.y+(t2-z.y)*r)*.15]);
+              g.fillStyle=day>.55?'#ffe28a':'#2c4058';for(var q=.15;q<.8;q+=.28)g.fillRect(Math.min(x1,out)+Math.abs(out-x1)*q,t1+(a.y-t1)*(.9-r),Math.abs(out-x1)*.14,(a.y-t1)*.08)}}
+            if(id%9===0&&n>0)for(side=-1;side<2;side+=2){var lx=a.x+side*(RW+.8)*a.k;g.fillStyle='#2f343b';g.fillRect(lx,a.y-4*a.k,.12*a.k,4*a.k);g.fillStyle='#fff3b0';g.fillRect(lx-side*.6*a.k,a.y-4*a.k,.7*a.k,.18*a.k)}
+            (by[n]||[]).forEach(function(o){var r=o.z-pos,d=r+PD,f=Math.min(1,Math.max(0,r+fr-n));if(d<1.2)return;car(a.x+(b.x-a.x)*f+o.x*F/d,a.y+(b.y-a.y)*f,1.5*F/d,o.col,false,false,0)})
+           }
+           var st=(keys.r?1:0)-(keys.l?1:0);car(W/2+(Math.random()-.5)*shake*14,HZ+CH*F/PD,1.55*F/PD,'#d50000',keys.b,keys.n&&nitro>0&&state==='race',st*.04)}
+          function text(t,x0,y,s,col,al){g.font='bold '+s+'px sans-serif';g.textAlign=al||'center';g.lineWidth=4;g.strokeStyle='#000';g.strokeText(t,x0,y);g.fillStyle=col||'#fff';g.fillText(t,x0,y)}
+          function btns(){var s=Math.min(78,W*.2),y=H-s-18;return[['l',12,y,'◀'],['r',22+s,y,'▶'],['b',W-s-12,y,'ፍሬን'],['n',W-s-12,y-s-10,'NITRO']].map(function(b){return{k:b[0],x:b[1],y:b[2],s:s,t:b[3]}})}
+          function hud(){
+           if(state==='race'||state==='count'){btns().forEach(function(b){g.fillStyle=keys[b.k]?'rgba(255,210,63,.75)':'rgba(0,0,0,.4)';g.fillRect(b.x,b.y,b.s,b.s);text(b.t,b.x+b.s/2,b.y+b.s*.6,b.t.length>2?17:30)});
+            text(Math.round(sp*6)+' km/h',W/2,104,28,'#ffd23f');text('ደረጃ '+rank+'/6',14,34,22,'#fff','left');text(time.toFixed(1)+' s',W-14,34,22,'#fff','right');
+            g.fillStyle='#0008';g.fillRect(14,48,W-28,8);g.fillStyle='#4caf50';g.fillRect(14,48,(W-28)*Math.min(1,pos/N),8);g.fillStyle='#4fc3f7';g.fillRect(14,62,110*nitro,7)}
+           if(state==='count')text(count>.5?Math.ceil(count-.5):'ሂድ!',W/2,H*.3,70,'#ffd23f');
+           if(state==='menu'||state==='end'){g.fillStyle='rgba(0,0,0,.55)';g.fillRect(0,0,W,H);
+            text(state==='menu'?'የከተማ እሽቅድምድም':(rank===1?'አሸነፍክ ያሬድ! 🏆':'ደረጃህ፦ '+rank+'/6'),W/2,H*.3,Math.min(30,W/13),'#ffd23f');
+            if(state==='end')text('ሰዓት፦ '+time.toFixed(1)+' s',W/2,H*.4,24);if(best)text('ምርጥ ሰዓት፦ '+best.toFixed(1)+' s',W/2,H*.47,18);
+            text('ለመጀመር ንካ',W/2,H*.6,26,'#4fc3f7')}}
+          function sound(){try{if(!ac){ac=new(window.AudioContext||window.webkitAudioContext)();eng=ac.createOscillator();vol=ac.createGain();var f=ac.createBiquadFilter();f.frequency.value=600;eng.type='sawtooth';vol.gain.value=0;eng.connect(f);f.connect(vol);vol.connect(ac.destination);eng.start()}ac.resume()}catch(e){}}
+          function update(dt){
+           if(state==='count'){count-=dt;if(count<=0)state='race';return}
+           if(state!=='race')return;
+           time+=dt;var boost=keys.n&&nitro>0,max=boost?52:42;
+           if(boost)nitro=Math.max(0,nitro-dt*.35);else nitro=Math.min(1,nitro+dt*.05);
+           sp+=keys.b?-45*dt:(sp<max?(boost?24:13)*dt:-14*dt);sp=Math.max(0,sp);
+           var k=Math.min(1,sp/20);x+=((keys.r?1:0)-(keys.l?1:0))*5*k*dt-curve[Math.floor(pos)]*Math.pow(sp/42,2)*2.4*dt;x=Math.max(-RW-1,Math.min(RW+1,x));
+           shake=Math.max(0,shake-dt*3);if(Math.abs(x)>RW-.6){shake=Math.max(shake,.3);if(sp>18)sp-=30*dt}
+           pos+=sp*dt;rank=1;
+           cars.forEach(function(o){o.z+=o.v*dt;var r=o.z-pos;if(r>-.8&&r<1&&Math.abs(o.x-x)<1.45){if(sp>o.v){sp=o.v*.6;shake=1}x+=x<o.x?-.5:.5;o.z=pos+1.1}if(o.rival&&r>0)rank++});
+           if(pos>=N){state='end';endAt=Date.now();if(!best||time<best){best=time;try{localStorage.setItem('best',time)}catch(e){}}}}
+          function loop(t){var dt=Math.min(.05,(t-last)/1000||0);last=t;update(dt);draw();hud();
+           if(vol){vol.gain.value=state==='race'?.07:0;eng.frequency.value=45+(sp%14)*7+sp*1.6}
+           requestAnimationFrame(loop)}
+          function touch(e){e.preventDefault();keys={};var bs=btns();for(var i=0;i<e.touches.length;i++){var t=e.touches[i];bs.forEach(function(b){if(t.clientX>b.x-6&&t.clientX<b.x+b.s+6&&t.clientY>b.y-6&&t.clientY<b.y+b.s+6)keys[b.k]=true})}}
+          function tap(){sound();if(state==='menu'||(state==='end'&&Date.now()-endAt>1200)){reset();state='count'}}
+          c.addEventListener('touchstart',function(e){touch(e);tap()});c.addEventListener('touchmove',touch);c.addEventListener('touchend',touch);c.addEventListener('touchcancel',touch);
+          c.addEventListener('mousedown',tap);
+          var M={ArrowLeft:'l',ArrowRight:'r',ArrowDown:'b',' ':'n'};addEventListener('keydown',function(e){keys[M[e.key]]=true});addEventListener('keyup',function(e){keys[M[e.key]]=false});
+          requestAnimationFrame(loop);
+          </script></body></html>
+          X
+      - run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: racer-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
